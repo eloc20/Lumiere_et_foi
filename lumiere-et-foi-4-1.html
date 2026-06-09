@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lumière & Foi — Blog Chrétien</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Nunito:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getFirestore, collection, addDoc, onSnapshot, orderBy, query,
+           serverTimestamp, doc, updateDoc, deleteDoc, increment, setDoc, getDoc }
+    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+
+  const firebaseConfig = {
+    apiKey:            "AIzaSyA7g5q58Le5-Eck299reFwOiWd4ZQ1hJEM",
+    authDomain:        "lumiere-et-foi.firebaseapp.com",
+    projectId:         "lumiere-et-foi",
+    storageBucket:     "lumiere-et-foi.firebasestorage.app",
+    messagingSenderId: "697823329847",
+    appId:             "1:697823329847:web:8adce9c1d663f4d58e09b2",
+    measurementId:     "G-EVHK8JNW4X"
+  };
+
+  let db, auth;
+  let demoMode = true;
+
+  try {
+    if (firebaseConfig.apiKey !== "VOTRE_API_KEY") {
+      const app = initializeApp(firebaseConfig);
+      db   = getFirestore(app);
+      auth = getAuth(app);
+      demoMode = false;
+
+      onAuthStateChanged(auth, user => {
+        window._isAdmin = !!user;
+        document.getElementById('admin-bar').style.display = !!user ? 'flex' : 'none';
+        document.getElementById('login-btn').textContent   = !!user ? '🔓 Déconnexion' : '🔐 Admin';
+        if (!!user) { loadAdminPanel(); renderMeditation(); }
+        renderBlogCards(); renderPrayers(); renderMessages();
+      });
+
+      onSnapshot(query(collection(db,'prayers'),    orderBy('createdAt','desc')), snap => { window._prayers    = snap.docs.map(d=>({id:d.id,...d.data()})); renderPrayers(); });
+      onSnapshot(query(collection(db,'testimonies'),orderBy('createdAt','desc')), snap => { window._testimonies = snap.docs.map(d=>({id:d.id,...d.data()})); renderMessages(); });
+      onSnapshot(query(collection(db,'articles'),   orderBy('createdAt','desc')), snap => { window._articles   = snap.docs.map(d=>({id:d.id,...d.data()})); renderBlogCards(); });
+      onSnapshot(query(collection(db,'meditations'),orderBy('date','desc')),      snap => { window._meditations = snap.docs.map(d=>({id:d.id,...d.data()})); renderMeditation(); renderMedList(); });
+    }
+  } catch(e) { console.warn('Firebase non configuré, mode démo'); }
+
+  window._fb = {
+    addPrayer: async (data) => {
+      if (demoMode) { window._prayers.unshift({id:'l'+Date.now(),...data}); renderPrayers(); return; }
+      await addDoc(collection(db,'prayers'), {...data, createdAt:serverTimestamp()});
+    },
+    deletePrayer: async (id) => {
+      if (demoMode) { window._prayers=window._prayers.filter(x=>x.id!==id); renderPrayers(); return; }
+      await deleteDoc(doc(db,'prayers',id));
+    },
+    reactPrayer: async (id,field) => {
+      if (demoMode) { const p=window._prayers.find(x=>x.id===id); if(p) p[field]=(p[field]||0)+1; renderPrayers(); return; }
+      await updateDoc(doc(db,'prayers',id),{[field]:increment(1)});
+    },
+    addTestimony: async (data) => {
+      if (demoMode) { window._testimonies.push({id:'l'+Date.now(),...data}); renderMessages(); return; }
+      await addDoc(collection(db,'testimonies'), {...data, createdAt:serverTimestamp()});
+    },
+    deleteTestimony: async (id) => {
+      if (demoMode) { window._testimonies=window._testimonies.filter(x=>x.id!==id); renderMessages(); return; }
+      await deleteDoc(doc(db,'testimonies',id));
+    },
+    saveArticle: async (data) => {
+      if (demoMode) {
+        const idx=window._articles.findIndex(a=>a.id===data.id);
+        if(idx>=0) window._articles[idx]={...window._articles[idx],...data};
+        else window._articles.unshift({id:'l'+Date.now(),...data});
+        renderBlogCards(); renderArticleList(); return;
+      }
+      if(data.id && !data.id.startsWith('l')) { const{id,...r}=data; await updateDoc(doc(db,'articles',id),r); }
+      else { const{id,...r}=data; await addDoc(collection(db,'articles'),{...r,createdAt:serverTimestamp()}); }
+    },
+    deleteArticle: async (id) => {
+      if (demoMode) { window._articles=window._articles.filter(x=>x.id!==id); renderBlogCards(); renderArticleList(); return; }
+      await deleteDoc(doc(db,'articles',id));
+    },
+    saveMeditation: async (data) => {
+      if (demoMode) {
+        const idx=window._meditations.findIndex(m=>m.date===data.date);
+        if(idx>=0) window._meditations[idx]={...window._meditations[idx],...data};
+        else window._meditations.unshift({id:'l'+Date.now(),...data});
+        renderMeditation(); renderMedList(); return;
+      }
+      // use date as doc ID so one meditation per day
+      await setDoc(doc(db,'meditations',data.date), data, {merge:true});
+    },
+    deleteMeditation: async (id, date) => {
+      if (demoMode) { window._meditations=window._meditations.filter(x=>x.id!==id); renderMeditation(); renderMedList(); return; }
+      await deleteDoc(doc(db,'meditations',date||id));
+    },
+    login:  async (e,p) => {
+      if (demoMode) { window._isAdmin=true; document.getElementById('admin-bar').style.display='flex'; document.getElementById('login-btn').textContent='🔓 Déconnexion'; loadAdminPanel(); renderMeditation(); showToast('✅ Mode admin activé'); return; }
+      await signInWithEmailAndPassword(auth,e,p);
+    },
+    logout: async () => {
+      if (demoMode) { window._isAdmin=false; document.getElementById('admin-bar').style.display='none'; document.getElementById('login-btn').textContent='🔐 Admin'; renderMeditation(); return; }
+      await signOut(auth);
+    }
+  };
+</script>
+
+<style>
+:root{
+  --gold:#C9A96E;--gold-lt:#E8D5A3;--cream:#F9F5EE;--ivory:#FFFDF7;
+  --deep:#1A1A2E;--mid:#2D3561;--soft:#6B7BA4;--text:#2C2C3E;--muted:#7A7A8C;
+  --white:#FFFFFF;--shadow:rgba(26,26,46,0.13);--glass:rgba(255,253,247,0.9);
+  --danger:#E53E3E;--success:#38A169;
+}
+*{margin:0;padding:0;box-sizing:border-box;}
+html{scroll-behavior:smooth;}
+body{font-family:'Nunito',sans-serif;background:var(--ivory);color:var(--text);overflow-x:hidden;}
+
+/* ── ADMIN BAR ── */
+#admin-bar{display:none;position:fixed;top:0;left:0;right:0;z-index:200;background:linear-gradient(90deg,#1a1a2e,#2d3561);height:36px;align-items:center;padding:0 1.5rem;gap:0.8rem;border-bottom:2px solid var(--gold);}
+#admin-bar span{font-size:0.72rem;color:rgba(255,255,255,0.5);}
+.admin-pill{font-size:0.7rem;font-weight:700;letter-spacing:0.07em;background:rgba(201,169,110,0.18);color:var(--gold);border:1px solid rgba(201,169,110,0.38);padding:0.18rem 0.7rem;border-radius:99px;cursor:pointer;transition:all 0.2s;}
+.admin-pill:hover{background:rgba(201,169,110,0.32);}
+.admin-pill.danger{background:rgba(229,62,62,0.18);color:#FC8181;border-color:rgba(229,62,62,0.38);}
+.admin-pill.danger:hover{background:rgba(229,62,62,0.32);}
+#admin-bar .sp{flex:1;}
+
+/* ── NAV ── */
+nav{position:fixed;left:0;right:0;z-index:100;background:var(--glass);backdrop-filter:blur(16px);border-bottom:1px solid rgba(201,169,110,0.2);display:flex;align-items:center;justify-content:space-between;padding:0 2.5rem;height:60px;}
+nav.with-ab{top:36px;}nav.no-ab{top:0;}
+.nav-logo{font-family:'Cormorant Garamond',serif;font-size:1.5rem;font-weight:600;color:var(--deep);display:flex;align-items:center;gap:0.4rem;cursor:pointer;}
+.nav-logo span{color:var(--gold);}
+.nav-links{display:flex;gap:1.6rem;list-style:none;align-items:center;}
+.nav-links a{font-size:0.8rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--mid);text-decoration:none;transition:color 0.2s;cursor:pointer;}
+.nav-links a:hover,.nav-links a.active{color:var(--gold);}
+#login-btn{font-size:0.72rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;background:none;border:1.5px solid rgba(201,169,110,0.38);color:var(--gold);padding:0.38rem 0.95rem;border-radius:99px;cursor:pointer;transition:all 0.2s;}
+#login-btn:hover{background:rgba(201,169,110,0.1);}
+
+/* ── PAGES ── */
+.page{display:none;}.page.active{display:block;}
+.pt{padding-top:60px;}.pt-ab{padding-top:96px;}
+
+/* ── HERO ── */
+.hero{min-height:100vh;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+.hero-bg{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(26,26,46,0.55) 0%,rgba(26,26,46,0.22) 50%,rgba(26,26,46,0.72) 100%),url('https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=1600&q=80') center/cover no-repeat;transform:scale(1.06);animation:hz 20s ease-in-out infinite alternate;}
+@keyframes hz{from{transform:scale(1.06);}to{transform:scale(1.13);}}
+.hero-cross{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;}
+.hero-cross::before{content:'✝';font-size:25rem;color:rgba(201,169,110,0.055);font-family:'Cormorant Garamond',serif;transform:translateY(-3rem);}
+.hero-content{position:relative;z-index:2;text-align:center;padding:2rem;animation:fu 1.2s ease both;}
+@keyframes fu{from{opacity:0;transform:translateY(40px);}to{opacity:1;transform:translateY(0);}}
+.hero-tag{display:inline-block;background:rgba(201,169,110,0.18);border:1px solid rgba(201,169,110,0.45);color:var(--gold-lt);font-size:0.7rem;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;padding:0.33rem 1rem;border-radius:99px;margin-bottom:1.3rem;backdrop-filter:blur(8px);}
+.hero h1{font-family:'Cormorant Garamond',serif;font-size:clamp(2.8rem,8vw,6rem);font-weight:300;line-height:1.1;color:var(--white);margin-bottom:0.4rem;}
+.hero h1 em{font-style:italic;color:var(--gold-lt);display:block;}
+.hero-verse{font-family:'Cormorant Garamond',serif;font-size:1.15rem;font-weight:300;font-style:italic;color:rgba(255,253,247,0.7);margin-bottom:2rem;}
+.hero-btns{display:flex;gap:1rem;justify-content:center;flex-wrap:wrap;}
+.btn-primary{background:var(--gold);color:var(--deep);font-weight:700;font-size:0.8rem;letter-spacing:0.1em;text-transform:uppercase;padding:0.82rem 1.9rem;border-radius:99px;border:none;cursor:pointer;transition:all 0.3s;box-shadow:0 4px 20px rgba(201,169,110,0.38);}
+.btn-primary:hover{background:var(--gold-lt);transform:translateY(-2px);}
+.btn-ghost{background:transparent;color:var(--white);font-weight:600;font-size:0.8rem;letter-spacing:0.1em;text-transform:uppercase;padding:0.82rem 1.9rem;border-radius:99px;border:1px solid rgba(255,255,255,0.42);cursor:pointer;transition:all 0.3s;backdrop-filter:blur(8px);}
+.btn-ghost:hover{background:rgba(255,255,255,0.1);border-color:var(--gold);}
+
+/* ── MEDITATION DU JOUR ── */
+.med-strip{background:linear-gradient(135deg,var(--deep) 0%,var(--mid) 100%);padding:5rem 2rem;position:relative;overflow:hidden;}
+.med-strip::before{content:'✝';position:absolute;right:-2rem;top:50%;transform:translateY(-50%);font-size:22rem;color:rgba(201,169,110,0.05);font-family:'Cormorant Garamond',serif;pointer-events:none;}
+.med-inner{max-width:900px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:3rem;align-items:center;}
+@media(max-width:768px){.med-inner{grid-template-columns:1fr;}.prayer-layout,.temoignage-layout{grid-template-columns:1fr!important;}}
+.med-left .section-label{color:var(--gold);}
+.med-left h2{font-family:'Cormorant Garamond',serif;font-size:clamp(1.8rem,4vw,2.8rem);font-weight:300;color:var(--white);line-height:1.2;margin-bottom:0.6rem;}
+.med-left .med-date{font-size:0.75rem;color:rgba(255,255,255,0.38);letter-spacing:0.12em;text-transform:uppercase;margin-bottom:1.5rem;}
+.med-card{background:rgba(255,255,255,0.06);border:1px solid rgba(201,169,110,0.2);border-radius:20px;padding:2rem;backdrop-filter:blur(8px);}
+.med-verse-ref{font-size:0.72rem;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:var(--gold);margin-bottom:0.7rem;}
+.med-verse-text{font-family:'Cormorant Garamond',serif;font-size:1.5rem;font-weight:300;font-style:italic;color:var(--white);line-height:1.5;margin-bottom:1.2rem;}
+.med-reflection{font-size:0.9rem;color:rgba(255,255,255,0.62);line-height:1.75;}
+.med-theme-badge{display:inline-block;background:rgba(201,169,110,0.18);border:1px solid rgba(201,169,110,0.32);color:var(--gold-lt);font-size:0.68rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;padding:0.28rem 0.8rem;border-radius:99px;margin-bottom:1rem;}
+/* Admin edit button on meditation */
+.med-edit-btn{margin-top:1.2rem;display:none;background:rgba(201,169,110,0.2);border:1px solid rgba(201,169,110,0.4);color:var(--gold);font-size:0.78rem;font-weight:700;padding:0.45rem 1.1rem;border-radius:99px;cursor:pointer;transition:all 0.2s;}
+.med-edit-btn:hover{background:rgba(201,169,110,0.35);}
+/* Meditation archive list */
+.med-archive{display:flex;flex-direction:column;gap:0.85rem;max-height:340px;overflow-y:auto;padding-right:0.3rem;}
+.med-archive::-webkit-scrollbar{width:3px;}.med-archive::-webkit-scrollbar-thumb{background:rgba(201,169,110,0.25);border-radius:99px;}
+.med-arc-item{background:rgba(255,255,255,0.05);border:1px solid rgba(201,169,110,0.12);border-radius:14px;padding:1rem 1.2rem;cursor:pointer;transition:all 0.2s;border-left:3px solid transparent;}
+.med-arc-item:hover,.med-arc-item.active{border-left-color:var(--gold);background:rgba(201,169,110,0.08);}
+.med-arc-date{font-size:0.68rem;color:rgba(255,255,255,0.35);letter-spacing:0.1em;text-transform:uppercase;margin-bottom:0.3rem;}
+.med-arc-ref{font-size:0.85rem;font-weight:700;color:var(--gold-lt);margin-bottom:0.2rem;}
+.med-arc-theme{font-size:0.78rem;color:rgba(255,255,255,0.45);}
+
+/* ── FEATURES ── */
+.features{background:var(--deep);padding:3.5rem 2rem;}
+.features-grid{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1.3rem;}
+.feat-card{text-align:center;padding:2rem 1.3rem;border:1px solid rgba(201,169,110,0.13);border-radius:16px;background:rgba(255,255,255,0.03);transition:all 0.3s;cursor:pointer;}
+.feat-card:hover{border-color:var(--gold);background:rgba(201,169,110,0.06);transform:translateY(-4px);}
+.feat-icon{font-size:2.1rem;margin-bottom:0.85rem;}
+.feat-card h3{font-family:'Cormorant Garamond',serif;font-size:1.25rem;color:var(--white);margin-bottom:0.38rem;}
+.feat-card p{font-size:0.83rem;color:rgba(255,255,255,0.4);line-height:1.6;}
+
+/* ── ABOUT ── */
+.about-section{background:linear-gradient(135deg,var(--deep),var(--mid));padding:5.5rem 2rem;text-align:center;}
+.about-section .section-title{color:var(--white);margin:0 auto 0.8rem;}
+.verse-big{max-width:640px;margin:0 auto;font-family:'Cormorant Garamond',serif;font-size:clamp(1.25rem,3.5vw,1.85rem);font-weight:300;font-style:italic;color:var(--gold-lt);line-height:1.5;}
+.verse-ref{font-size:0.8rem;color:var(--gold);margin-top:0.65rem;font-style:normal;font-weight:700;letter-spacing:0.1em;}
+
+/* ── SECTION LABELS ── */
+.section-label{display:inline-block;font-size:0.68rem;font-weight:700;letter-spacing:0.2em;text-transform:uppercase;color:var(--gold);margin-bottom:0.55rem;}
+.section-title{font-family:'Cormorant Garamond',serif;font-size:clamp(1.75rem,5vw,2.9rem);font-weight:400;line-height:1.2;color:var(--deep);margin-bottom:0.85rem;}
+
+/* ── BLOG ── */
+.blog-hero{height:50vh;min-height:320px;position:relative;display:flex;align-items:flex-end;padding:2.5rem;}
+.blog-hero-bg{position:absolute;inset:0;background:linear-gradient(to top,rgba(26,26,46,0.9) 0%,rgba(26,26,46,0.22) 60%,transparent 100%),url('https://images.unsplash.com/photo-1501854140801-50d01698950b?w=1600&q=80') center/cover;}
+.blog-hero-content{position:relative;z-index:2;max-width:660px;}
+.blog-hero h2{font-family:'Cormorant Garamond',serif;font-size:clamp(2rem,6vw,3.6rem);font-weight:300;color:var(--white);line-height:1.15;margin-bottom:0.55rem;}
+.blog-hero p{color:rgba(255,253,247,0.6);font-size:0.92rem;line-height:1.6;}
+.blog-grid{max-width:1200px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(295px,1fr));gap:1.8rem;padding:2.5rem 2rem;}
+.blog-card{background:var(--white);border-radius:20px;overflow:hidden;box-shadow:0 4px 24px var(--shadow);transition:all 0.35s;cursor:pointer;display:flex;flex-direction:column;position:relative;}
+.blog-card:hover{transform:translateY(-6px);box-shadow:0 12px 40px var(--shadow);}
+.blog-card-img{height:200px;position:relative;overflow:hidden;background:var(--cream);}
+.blog-card-img img{width:100%;height:100%;object-fit:cover;transition:transform 0.5s;}
+.blog-card:hover .blog-card-img img{transform:scale(1.06);}
+.blog-card-cat{position:absolute;top:0.85rem;left:0.85rem;background:var(--gold);color:var(--deep);font-size:0.63rem;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;padding:0.25rem 0.75rem;border-radius:99px;}
+.blog-card-body{padding:1.3rem;flex:1;display:flex;flex-direction:column;}
+.blog-meta{font-size:0.7rem;color:var(--muted);margin-bottom:0.45rem;}
+.blog-card-body h3{font-family:'Cormorant Garamond',serif;font-size:1.3rem;color:var(--deep);line-height:1.3;margin-bottom:0.55rem;}
+.blog-card-body p{font-size:0.86rem;color:var(--muted);line-height:1.7;flex:1;}
+.blog-read{margin-top:0.9rem;font-size:0.74rem;font-weight:700;color:var(--gold);letter-spacing:0.1em;text-transform:uppercase;display:flex;align-items:center;gap:0.35rem;}
+.blog-read::after{content:'→';transition:transform 0.2s;}
+.blog-card:hover .blog-read::after{transform:translateX(4px);}
+.card-admin-btns{position:absolute;top:0.65rem;right:0.65rem;display:none;gap:0.35rem;}
+.blog-card:hover .card-admin-btns{display:flex;}
+.card-admin-btns button{font-size:0.68rem;font-weight:700;padding:0.22rem 0.55rem;border-radius:6px;border:none;cursor:pointer;}
+.edit-btn{background:var(--gold);color:var(--deep);}
+.del-btn{background:var(--danger);color:white;}
+
+/* article modal */
+.article-content{font-size:0.97rem;line-height:1.9;color:var(--text);white-space:pre-wrap;}
+.article-content blockquote{border-left:4px solid var(--gold);padding:0.6rem 1rem;margin:1rem 0;font-style:italic;color:var(--muted);background:var(--cream);border-radius:0 8px 8px 0;}
+
+/* ── PRIÈRES ── */
+.prayer-hero{height:40vh;min-height:260px;position:relative;display:flex;align-items:center;justify-content:center;}
+.prayer-hero-bg{position:absolute;inset:0;background:linear-gradient(135deg,rgba(26,26,46,0.88),rgba(45,53,97,0.75)),url('https://images.unsplash.com/photo-1470770903676-69b98201ea1c?w=1600&q=80') center/cover;}
+.prayer-hero-content{position:relative;z-index:2;text-align:center;padding:2rem;}
+.prayer-hero h2{font-family:'Cormorant Garamond',serif;font-size:clamp(1.85rem,6vw,3.4rem);font-weight:300;color:var(--white);margin-bottom:0.65rem;}
+.prayer-hero p{color:rgba(255,253,247,0.58);font-size:0.97rem;font-style:italic;font-family:'Cormorant Garamond',serif;}
+.prayer-layout{max-width:1080px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:2.5rem;padding:3.5rem 2rem;}
+.prayer-form-card{background:var(--white);border-radius:22px;padding:2rem;box-shadow:0 8px 40px var(--shadow);}
+.prayer-form-card h3{font-family:'Cormorant Garamond',serif;font-size:1.65rem;color:var(--deep);margin-bottom:0.28rem;}
+.sub{font-size:0.83rem;color:var(--muted);margin-bottom:1.4rem;}
+label{display:block;font-size:0.75rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--mid);margin-bottom:0.32rem;}
+input,textarea,select{width:100%;padding:0.78rem 0.95rem;border:1.5px solid rgba(107,123,164,0.2);border-radius:11px;font-family:'Nunito',sans-serif;font-size:0.9rem;color:var(--text);background:var(--cream);transition:border 0.2s,box-shadow 0.2s;resize:vertical;}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px rgba(201,169,110,0.13);}
+.form-group{margin-bottom:1rem;}
+.btn-submit{width:100%;padding:0.92rem;background:linear-gradient(135deg,var(--gold),#B8935A);color:var(--deep);font-weight:700;font-size:0.85rem;letter-spacing:0.1em;text-transform:uppercase;border:none;border-radius:11px;cursor:pointer;transition:all 0.3s;box-shadow:0 4px 16px rgba(201,169,110,0.3);}
+.btn-submit:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(201,169,110,0.4);}
+.prayer-wall{display:flex;flex-direction:column;gap:1rem;}
+.prayer-wall h3{font-family:'Cormorant Garamond',serif;font-size:1.65rem;color:var(--deep);margin-bottom:0.18rem;}
+.prayer-item{background:var(--white);border-radius:15px;padding:1.2rem 1.4rem;box-shadow:0 2px 16px var(--shadow);border-left:4px solid var(--gold);transition:transform 0.2s;position:relative;}
+.prayer-item:hover{transform:translateX(4px);}
+.prayer-item-top{display:flex;align-items:center;gap:0.65rem;margin-bottom:0.55rem;}
+.prayer-avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--mid));display:flex;align-items:center;justify-content:center;font-size:0.9rem;color:white;font-weight:700;flex-shrink:0;}
+.prayer-name{font-weight:700;font-size:0.86rem;color:var(--deep);}
+.prayer-date{font-size:0.7rem;color:var(--muted);}
+.prayer-cat-badge{margin-left:auto;font-size:0.63rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;padding:0.2rem 0.6rem;border-radius:99px;background:rgba(201,169,110,0.14);color:var(--gold);}
+.prayer-text{font-size:0.88rem;color:var(--text);line-height:1.7;}
+.prayer-actions{display:flex;gap:0.75rem;margin-top:0.75rem;align-items:center;}
+.pray-btn{display:flex;align-items:center;gap:0.32rem;font-size:0.74rem;font-weight:600;color:var(--muted);background:var(--cream);border:1.5px solid rgba(107,123,164,0.13);padding:0.28rem 0.8rem;border-radius:99px;cursor:pointer;transition:all 0.2s;}
+.pray-btn:hover,.pray-btn.active{background:rgba(201,169,110,0.11);color:var(--gold);border-color:var(--gold);}
+.prayer-del-btn{margin-left:auto;font-size:0.65rem;color:rgba(229,62,62,0.55);cursor:pointer;display:none;}
+.prayer-item:hover .prayer-del-btn{display:block;}
+
+/* ── TÉMOIGNAGES ── */
+.temoignage-layout{max-width:1080px;margin:0 auto;padding:1.5rem 2rem 3rem;display:grid;grid-template-columns:255px 1fr;gap:1.6rem;}
+.chat-sidebar{background:var(--white);border-radius:20px;box-shadow:0 4px 24px var(--shadow);display:flex;flex-direction:column;overflow:hidden;}
+.sidebar-header{background:linear-gradient(135deg,var(--deep),var(--mid));padding:1.3rem;color:var(--white);}
+.sidebar-header h3{font-family:'Cormorant Garamond',serif;font-size:1.3rem;margin-bottom:0.18rem;}
+.sidebar-header p{font-size:0.76rem;opacity:0.52;}
+.sidebar-search{padding:0.85rem;border-bottom:1px solid rgba(107,123,164,0.1);}
+.sidebar-search input{font-size:0.8rem;padding:0.58rem 0.82rem;}
+.channels-list{flex:1;overflow-y:auto;padding:0.4rem 0;}
+.channel-label{font-size:0.63rem;font-weight:700;letter-spacing:0.15em;text-transform:uppercase;color:var(--muted);padding:0.72rem 1.05rem 0.22rem;}
+.channel-item{display:flex;align-items:center;gap:0.72rem;padding:0.68rem 1.05rem;cursor:pointer;transition:background 0.2s;}
+.channel-item:hover{background:var(--cream);}
+.channel-item.active{background:rgba(201,169,110,0.11);border-right:3px solid var(--gold);}
+.channel-icon{font-size:1.05rem;}
+.channel-name{font-size:0.83rem;font-weight:600;color:var(--deep);flex:1;}
+.channel-badge{background:var(--gold);color:var(--deep);font-size:0.6rem;font-weight:700;min-width:15px;height:15px;border-radius:99px;display:flex;align-items:center;justify-content:center;padding:0 3px;}
+.online-users{padding:0.85rem 1.05rem;border-top:1px solid rgba(107,123,164,0.1);}
+.online-label{font-size:0.65rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--muted);margin-bottom:0.45rem;}
+.online-dot{width:6px;height:6px;border-radius:50%;background:#4CAF50;display:inline-block;margin-right:0.22rem;}
+.online-user{font-size:0.74rem;color:var(--mid);display:flex;align-items:center;}
+.online-list{display:flex;flex-wrap:wrap;gap:0.45rem;}
+.chat-main{background:var(--white);border-radius:20px;box-shadow:0 4px 24px var(--shadow);display:flex;flex-direction:column;overflow:hidden;}
+.chat-header{padding:1.05rem 1.5rem;border-bottom:1px solid rgba(107,123,164,0.1);display:flex;align-items:center;gap:0.85rem;}
+.chat-header-icon{font-size:1.5rem;}
+.chat-header-title{font-family:'Cormorant Garamond',serif;font-size:1.35rem;color:var(--deep);}
+.chat-header-sub{font-size:0.72rem;color:var(--muted);}
+.chat-header-actions{margin-left:auto;display:flex;gap:0.45rem;}
+.icon-btn{width:32px;height:32px;border-radius:50%;border:1.5px solid rgba(107,123,164,0.18);background:var(--cream);cursor:pointer;font-size:0.9rem;display:flex;align-items:center;justify-content:center;transition:all 0.2s;}
+.icon-btn:hover{border-color:var(--gold);}
+.chat-messages{flex:1;overflow-y:auto;padding:1.3rem 1.5rem;display:flex;flex-direction:column;gap:1.2rem;background:linear-gradient(180deg,#FAFAF8 0%,var(--ivory) 100%);max-height:400px;}
+.chat-messages::-webkit-scrollbar{width:3px;}.chat-messages::-webkit-scrollbar-thumb{background:rgba(201,169,110,0.26);border-radius:99px;}
+.date-divider{text-align:center;font-size:0.68rem;color:var(--muted);font-weight:600;letter-spacing:0.1em;display:flex;align-items:center;gap:0.9rem;}
+.date-divider::before,.date-divider::after{content:'';flex:1;height:1px;background:rgba(107,123,164,0.13);}
+.msg{display:flex;gap:0.82rem;animation:mi 0.3s ease;}
+@keyframes mi{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:translateY(0);}}
+.msg.own{flex-direction:row-reverse;}
+.msg-avatar{width:36px;height:36px;border-radius:50%;flex-shrink:0;background:linear-gradient(135deg,var(--gold),var(--mid));display:flex;align-items:center;justify-content:center;font-size:0.9rem;color:white;font-weight:700;align-self:flex-end;}
+.msg-bubble{max-width:72%;}
+.msg-meta{font-size:0.68rem;color:var(--muted);margin-bottom:0.25rem;}
+.msg.own .msg-meta{text-align:right;}
+.msg-name{font-weight:700;color:var(--mid);}
+.msg-content{background:var(--white);border-radius:16px 16px 16px 4px;padding:0.9rem 1.05rem;box-shadow:0 2px 12px var(--shadow);font-size:0.88rem;line-height:1.7;color:var(--text);}
+.msg.own .msg-content{background:linear-gradient(135deg,var(--deep),var(--mid));color:var(--white);border-radius:16px 16px 4px 16px;}
+.msg-verse{margin-top:0.5rem;padding:0.5rem 0.8rem;background:rgba(201,169,110,0.11);border-left:3px solid var(--gold);border-radius:0 8px 8px 0;font-style:italic;font-size:0.78rem;color:var(--gold);font-family:'Cormorant Garamond',serif;}
+.msg.own .msg-verse{background:rgba(255,255,255,0.11);color:var(--gold-lt);}
+.msg-reactions{display:flex;gap:0.32rem;margin-top:0.35rem;flex-wrap:wrap;}
+.reaction{background:var(--cream);border:1px solid rgba(107,123,164,0.13);border-radius:99px;padding:0.16rem 0.52rem;font-size:0.74rem;cursor:pointer;transition:all 0.2s;}
+.reaction:hover,.reaction.active{border-color:var(--gold);background:rgba(201,169,110,0.09);}
+.msg-del{font-size:0.62rem;color:rgba(229,62,62,0.5);cursor:pointer;margin-top:0.18rem;display:none;}
+.msg:hover .msg-del{display:block;}
+.chat-input-area{padding:0.85rem 1.3rem;border-top:1px solid rgba(107,123,164,0.1);background:var(--white);}
+.chat-name-row{display:flex;gap:0.45rem;margin-bottom:0.45rem;}
+.chat-name-row input{max-width:145px;padding:0.42rem 0.72rem;font-size:0.8rem;}
+.chat-name-row select{flex:1;padding:0.42rem 0.72rem;font-size:0.78rem;}
+.chat-input-box{display:flex;gap:0.55rem;align-items:flex-end;background:var(--cream);border-radius:13px;padding:0.58rem 0.88rem;border:1.5px solid rgba(107,123,164,0.11);transition:border 0.2s;}
+.chat-input-box:focus-within{border-color:var(--gold);}
+.chat-input-box textarea{flex:1;border:none;background:transparent;padding:0;font-size:0.88rem;resize:none;min-height:20px;max-height:100px;line-height:1.5;}
+.chat-input-box textarea:focus{outline:none;box-shadow:none;}
+.chat-send{width:34px;height:34px;border-radius:8px;background:var(--gold);color:var(--deep);border:none;cursor:pointer;font-size:0.95rem;display:flex;align-items:center;justify-content:center;transition:all 0.2s;flex-shrink:0;}
+.chat-send:hover{background:var(--gold-lt);transform:scale(1.05);}
+
+/* ── ADMIN PANEL ── */
+#admin-panel{display:none;position:fixed;inset:0;z-index:300;background:rgba(26,26,46,0.72);backdrop-filter:blur(8px);overflow-y:auto;padding:1rem;}
+.admin-panel-inner{max-width:920px;margin:2rem auto;background:var(--white);border-radius:24px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.28);}
+.admin-header{background:linear-gradient(135deg,var(--deep),var(--mid));padding:1.6rem 2rem;display:flex;align-items:center;justify-content:space-between;}
+.admin-header h2{font-family:'Cormorant Garamond',serif;font-size:1.9rem;color:var(--white);}
+.admin-header p{font-size:0.8rem;color:rgba(255,255,255,0.45);margin-top:0.18rem;}
+.admin-close{background:none;border:none;font-size:1.5rem;color:rgba(255,255,255,0.55);cursor:pointer;}
+.admin-tabs{display:flex;border-bottom:1px solid rgba(107,123,164,0.14);background:var(--cream);}
+.admin-tab{flex:1;padding:0.85rem;text-align:center;font-size:0.76rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;cursor:pointer;transition:all 0.2s;color:var(--muted);border-bottom:2px solid transparent;}
+.admin-tab.active{color:var(--gold);border-color:var(--gold);background:var(--white);}
+.admin-content{padding:1.8rem;}
+.admin-tab-pane{display:none;}.admin-tab-pane.active{display:block;}
+
+/* meditation editor */
+.med-editor-form{background:var(--cream);border-radius:16px;padding:1.4rem;margin-bottom:1.4rem;border:1.5px solid rgba(201,169,110,0.2);}
+.med-editor-form h4{font-family:'Cormorant Garamond',serif;font-size:1.25rem;color:var(--deep);margin-bottom:0.9rem;}
+.editor-grid{display:grid;grid-template-columns:1fr 1fr;gap:0.9rem;}
+.editor-grid .full{grid-column:1/-1;}
+
+/* article editor */
+.article-editor{background:var(--cream);border-radius:16px;padding:1.4rem;margin-bottom:1.4rem;border:1.5px solid rgba(201,169,110,0.2);}
+.article-editor h4{font-family:'Cormorant Garamond',serif;font-size:1.25rem;color:var(--deep);margin-bottom:0.9rem;}
+.toolbar{display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.45rem;}
+.toolbar button{font-size:0.75rem;padding:0.28rem 0.65rem;border:1px solid rgba(107,123,164,0.18);border-radius:6px;background:var(--white);cursor:pointer;transition:all 0.2s;}
+.toolbar button:hover{border-color:var(--gold);color:var(--gold);}
+.list-items{display:flex;flex-direction:column;gap:0.72rem;max-height:280px;overflow-y:auto;}
+.list-item{display:flex;align-items:center;gap:0.9rem;padding:0.78rem 0.95rem;background:var(--white);border-radius:11px;border:1px solid rgba(107,123,164,0.11);}
+.li-title{flex:1;font-weight:600;font-size:0.87rem;color:var(--deep);}
+.li-sub{font-size:0.68rem;color:var(--muted);}
+.li-actions button{font-size:0.7rem;padding:0.22rem 0.58rem;border-radius:6px;border:none;cursor:pointer;margin-left:0.28rem;}
+.li-edit{background:rgba(201,169,110,0.14);color:var(--gold);}
+.li-del{background:rgba(229,62,62,0.1);color:var(--danger);}
+
+/* deploy guide */
+.deploy-step{display:flex;gap:0.9rem;padding:0.9rem;border-radius:11px;background:var(--cream);margin-bottom:0.7rem;align-items:flex-start;}
+.deploy-num{width:26px;height:26px;border-radius:50%;background:var(--gold);color:var(--deep);font-weight:700;font-size:0.85rem;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:0.08rem;}
+.deploy-step h5{font-size:0.87rem;font-weight:700;color:var(--deep);margin-bottom:0.18rem;}
+.deploy-step p{font-size:0.8rem;color:var(--muted);line-height:1.5;}
+.deploy-step code{background:rgba(26,26,46,0.07);border-radius:4px;padding:0.08rem 0.38rem;font-size:0.75rem;color:var(--mid);}
+
+/* ── MODAL ── */
+.biblio-filter{background:none;border:1.5px solid rgba(201,169,110,0.3);color:var(--mid);padding:0.4rem 1.1rem;border-radius:99px;font-size:0.78rem;font-weight:700;letter-spacing:0.05em;cursor:pointer;transition:all 0.2s;}
+.biblio-filter.active,.biblio-filter:hover{background:var(--gold);color:#fff;border-color:var(--gold);}
+.biblio-card{background:var(--white);border-radius:18px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.07);transition:transform 0.2s,box-shadow 0.2s;}
+.biblio-card:hover{transform:translateY(-4px);box-shadow:0 8px 30px rgba(0,0,0,0.12);}
+.biblio-cover{width:100%;height:200px;object-fit:cover;display:block;}
+.biblio-cover-placeholder{width:100%;height:200px;display:flex;align-items:center;justify-content:center;font-size:4rem;background:linear-gradient(135deg,#f5f0e8,#e8dcc8);}
+.biblio-body{padding:1.2rem;}
+.biblio-type{display:inline-block;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;padding:0.2rem 0.7rem;border-radius:99px;margin-bottom:0.6rem;}
+.biblio-type.livre{background:#e8f4fd;color:#2980b9;}
+.biblio-type.audio{background:#fdf0e8;color:#e67e22;}
+.biblio-type.bible{background:#edf9ed;color:#27ae60;}
+.biblio-title{font-size:1rem;font-weight:800;color:var(--dark);margin-bottom:0.3rem;}
+.biblio-author{font-size:0.8rem;color:var(--muted);margin-bottom:0.7rem;}
+.biblio-desc{font-size:0.82rem;color:var(--mid);line-height:1.6;margin-bottom:1rem;}
+.biblio-link{display:inline-block;padding:0.5rem 1.2rem;background:var(--gold);color:#fff;border-radius:99px;font-size:0.75rem;font-weight:700;text-decoration:none;letter-spacing:0.05em;}
+.biblio-link:hover{opacity:0.85;}
+.modal-overlay{display:none;position:fixed;inset:0;z-index:200;background:rgba(26,26,46,0.6);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:1rem;}
+.modal-overlay.open{display:flex;}
+.modal{background:var(--white);border-radius:22px;padding:2rem;max-width:560px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.2);animation:mIn 0.3s ease;max-height:90vh;overflow-y:auto;}
+@keyframes mIn{from{opacity:0;transform:scale(0.93) translateY(20px);}to{opacity:1;transform:scale(1) translateY(0);}}
+.modal h3{font-family:'Cormorant Garamond',serif;font-size:1.75rem;color:var(--deep);margin-bottom:0.38rem;}
+.modal .close-btn{float:right;background:none;border:none;font-size:1.25rem;cursor:pointer;color:var(--muted);}
+.modal .close-btn:hover{color:var(--deep);}
+
+/* ── FOOTER ── */
+footer{background:var(--deep);padding:2.4rem 2rem;text-align:center;color:rgba(255,255,255,0.3);font-size:0.78rem;}
+footer .footer-logo{font-family:'Cormorant Garamond',serif;font-size:1.75rem;color:var(--gold);margin-bottom:0.38rem;}
+
+/* ── TOAST ── */
+.toast{position:fixed;bottom:1.6rem;left:50%;transform:translateX(-50%) translateY(20px);background:var(--deep);color:var(--white);padding:0.75rem 1.7rem;border-radius:99px;font-size:0.82rem;font-weight:600;box-shadow:0 8px 30px rgba(0,0,0,0.2);opacity:0;transition:all 0.4s;z-index:999;border:1px solid rgba(201,169,110,0.28);pointer-events:none;}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+</style>
+</head>
+<body>
+
+<!-- ADMIN BAR -->
+<div id="admin-bar">
+  <span>⚙️ ADMIN</span>
+  <button class="admin-pill" onclick="openAdminPanel()">📝 Contenu</button>
+  <button class="admin-pill" onclick="showPage('meditation');closeAdminPanel()">🌅 Méditations</button>
+  <button class="admin-pill" onclick="showPage('blog');closeAdminPanel()">📖 Blog</button>
+  <div class="sp"></div>
+  <button class="admin-pill danger" onclick="doLogout()">🔓 Déconnexion</button>
+</div>
+
+<!-- NAV -->
+<nav id="main-nav" class="no-ab">
+  <div class="nav-logo" onclick="showPage('home')">✝ <span>Lumière</span>&Foi</div>
+  <ul class="nav-links">
+    <li><a onclick="showPage('home')" class="active" id="nav-home">Accueil</a></li>
+    <li><a onclick="showPage('meditation')" id="nav-meditation">Méditation</a></li>
+    <li><a onclick="showPage('blog')" id="nav-blog">Blog</a></li>
+    <li><a onclick="showPage('priere')" id="nav-priere">Prières</a></li>
+    <li><a onclick="showPage('temoignages')" id="nav-temoignages">Témoignages</a></li>
+    <li><a onclick="showPage('bibliotheque')" id="nav-bibliotheque">📚 Bibliothèque</a></li>
+    <li><button id="login-btn" onclick="openLoginModal()">🔐 Admin</button></li>
+  </ul>
+</nav>
+
+<!-- ════ PAGE ACCUEIL ════ -->
+<div class="page active" id="page-home">
+  <div class="hero">
+    <div class="hero-bg"></div><div class="hero-cross"></div>
+    <div class="hero-content">
+      <div class="hero-tag">✝ Communauté Chrétienne</div>
+      <h1>Lumière<em>&amp; Foi</em></h1>
+      <p class="hero-verse">« Je suis la lumière du monde. » — Jean 8:12</p>
+      <div class="hero-btns">
+        <button class="btn-primary" onclick="showPage('meditation')">🌅 Méditation du Jour</button>
+        <button class="btn-ghost"   onclick="showPage('priere')">🙏 Requête de Prière</button>
+      </div>
+    </div>
+  </div>
+  <div class="features">
+    <div class="features-grid">
+      <div class="feat-card" onclick="showPage('meditation')"><div class="feat-icon">🌅</div><h3>Méditation Quotidienne</h3><p>Un verset et une réflexion pour commencer chaque journée avec Dieu.</p></div>
+      <div class="feat-card" onclick="showPage('blog')"><div class="feat-icon">📖</div><h3>Blog & Articles</h3><p>Méditations approfondies, études bibliques et encouragements de foi.</p></div>
+      <div class="feat-card" onclick="showPage('priere')"><div class="feat-icon">🙏</div><h3>Mur de Prière</h3><p>Partagez vos besoins et intercédez pour vos frères et sœurs en Christ.</p></div>
+      <div class="feat-card" onclick="showPage('temoignages')"><div class="feat-icon">✨</div><h3>Témoignages</h3><p>Racontez et lisez les merveilles que Dieu accomplit dans nos vies.</p></div>
+    </div>
+  </div>
+  <div class="about-section">
+    <p class="section-label">Notre Mission</p>
+    <h2 class="section-title" style="text-align:center;margin:0 auto 0.75rem;">Une communauté<br>fondée sur l'Amour</h2>
+    <p style="font-size:0.92rem;color:rgba(255,255,255,0.45);text-align:center;max-width:480px;margin:0 auto 2.4rem;">Un espace de grâce où chaque cœur peut se déposer, prier, et grandir ensemble dans la foi.</p>
+    <div class="verse-big">« Car là où deux ou trois sont réunis en mon nom, je suis au milieu d'eux. »<div class="verse-ref">Matthieu 18:20</div></div>
+  </div>
+  <footer><div class="footer-logo">✝ Lumière&Foi</div><p>Fait avec ❤️ pour la gloire de Dieu · 2025</p><p style="margin-top:1rem;"><button onclick="openLoginModal()" style="background:none;border:1px solid rgba(201,169,110,0.3);color:rgba(201,169,110,0.6);font-size:0.7rem;padding:0.3rem 0.8rem;border-radius:99px;cursor:pointer;">🔐 Admin</button></p></footer>
+</div>
+
+<!-- ════ PAGE MÉDITATION ════ -->
+<div class="page" id="page-meditation">
+  <div class="pt">
+    <div class="med-strip">
+      <div class="med-inner">
+        <!-- LEFT: today's meditation -->
+        <div class="med-left">
+          <p class="section-label">🌅 Méditation du Jour</p>
+          <h2 id="med-today-title">Chargement…</h2>
+          <p class="med-date" id="med-today-date"></p>
+          <div class="med-card">
+            <div class="med-theme-badge" id="med-today-theme">—</div>
+            <div class="med-verse-ref" id="med-today-ref">—</div>
+            <div class="med-verse-text" id="med-today-verse">—</div>
+            <div class="med-reflection" id="med-today-reflection">—</div>
+            <button class="med-edit-btn" id="med-edit-btn" onclick="openMedEditor()">✏️ Modifier cette méditation</button>
+          </div>
+        </div>
+        <!-- RIGHT: archive -->
+        <div>
+          <p class="section-label" style="color:rgba(201,169,110,0.7)">📅 Méditations précédentes</p>
+          <div class="med-archive" id="med-archive"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <footer><div class="footer-logo">✝ Lumière&Foi</div><p>Fait avec ❤️ pour la gloire de Dieu · 2025</p><p style="margin-top:1rem;"><button onclick="openLoginModal()" style="background:none;border:1px solid rgba(201,169,110,0.3);color:rgba(201,169,110,0.6);font-size:0.7rem;padding:0.3rem 0.8rem;border-radius:99px;cursor:pointer;">🔐 Admin</button></p></footer>
+</div>
+
+<!-- ════ PAGE BLOG ════ -->
+<div class="page" id="page-blog">
+  <div class="pt">
+    <div class="blog-hero">
+      <div class="blog-hero-bg"></div>
+      <div class="blog-hero-content">
+        <p class="section-label">✦ Blog &amp; Méditations</p>
+        <h2>Des mots qui<br>nourrissent l'âme</h2>
+        <p>Réflexions bibliques, encouragements et articles de foi — partagés avec amour.</p>
+      </div>
+    </div>
+    <div id="blog-add-bar" style="display:none;text-align:center;padding:1.4rem;background:var(--cream);border-bottom:1px solid rgba(201,169,110,0.18);">
+      <button class="btn-primary" onclick="openArticleEditor()">✍️ Écrire un nouvel article</button>
+    </div>
+    <div class="blog-grid" id="blog-grid"></div>
+  </div>
+  <footer><div class="footer-logo">✝ Lumière&Foi</div><p>Fait avec ❤️ pour la gloire de Dieu · 2025</p><p style="margin-top:1rem;"><button onclick="openLoginModal()" style="background:none;border:1px solid rgba(201,169,110,0.3);color:rgba(201,169,110,0.6);font-size:0.7rem;padding:0.3rem 0.8rem;border-radius:99px;cursor:pointer;">🔐 Admin</button></p></footer>
+</div>
+
+<!-- ════ PAGE PRIÈRES ════ -->
+<div class="page" id="page-priere">
+  <div class="pt">
+    <div class="prayer-hero"><div class="prayer-hero-bg"></div>
+      <div class="prayer-hero-content">
+        <p class="section-label">🙏 Mur de Prière</p>
+        <h2>Apportez vos besoins<br>à l'Éternel</h2>
+        <p>« Ne vous inquiétez de rien ; en toute chose faites connaître vos besoins à Dieu » — Phil 4:6</p>
+      </div>
+    </div>
+    <div class="prayer-layout">
+      <div class="prayer-form-card">
+        <h3>✍️ Nouvelle Requête</h3><p class="sub">Partagez votre prière avec la communauté</p>
+        <div class="form-group"><label>Votre Prénom</label><input type="text" placeholder="Ex : Marie" id="prayer-name-input"></div>
+        <div class="form-group"><label>Catégorie</label>
+          <select id="prayer-cat"><option>🏥 Santé & Guérison</option><option>👨‍👩‍👧 Famille</option><option>💼 Travail & Finances</option><option>❤️ Relations</option><option>🎓 Études</option><option>🌍 Intercession</option><option>🙌 Action de Grâce</option><option>🕊️ Autre</option></select>
+        </div>
+        <div class="form-group"><label>Votre Requête</label><textarea rows="5" placeholder="Partagez votre prière..." id="prayer-text-input"></textarea></div>
+        <div class="form-group"><label style="display:flex;align-items:center;gap:0.45rem;text-transform:none;letter-spacing:0;"><input type="checkbox" id="prayer-anon" style="width:auto;padding:0;"> Rester anonyme</label></div>
+        <button class="btn-submit" onclick="submitPrayer()">🙏 Soumettre ma Requête</button>
+      </div>
+      <div><h3 class="section-title" style="margin-bottom:0.18rem">Mur de Prière</h3><p class="sub">Intercédez pour vos frères et sœurs</p>
+        <div class="prayer-wall" id="prayer-wall"></div>
+      </div>
+    </div>
+  </div>
+  <footer><div class="footer-logo">✝ Lumière&Foi</div><p>Fait avec ❤️ pour la gloire de Dieu · 2025</p><p style="margin-top:1rem;"><button onclick="openLoginModal()" style="background:none;border:1px solid rgba(201,169,110,0.3);color:rgba(201,169,110,0.6);font-size:0.7rem;padding:0.3rem 0.8rem;border-radius:99px;cursor:pointer;">🔐 Admin</button></p></footer>
+</div>
+
+<!-- ════ PAGE TÉMOIGNAGES ════ -->
+<div class="page" id="page-temoignages">
+  <div class="pt">
+    <div class="temoignage-layout">
+      <div class="chat-sidebar">
+        <div class="sidebar-header"><h3>✨ Témoignages</h3><p>Partagez les merveilles de Dieu</p></div>
+        <div class="sidebar-search"><input type="text" placeholder="🔍 Rechercher..."></div>
+        <div class="channels-list">
+          <div class="channel-label">Canaux</div>
+          <div class="channel-item active" onclick="switchChannel(this,'🌟 Général')"><span class="channel-icon">🌟</span><span class="channel-name">Général</span><span class="channel-badge">3</span></div>
+          <div class="channel-item" onclick="switchChannel(this,'🏥 Guérison')"><span class="channel-icon">🏥</span><span class="channel-name">Guérison</span></div>
+          <div class="channel-item" onclick="switchChannel(this,'👨‍👩‍👧 Famille')"><span class="channel-icon">👨‍👩‍👧</span><span class="channel-name">Famille</span></div>
+          <div class="channel-item" onclick="switchChannel(this,'💼 Travail & Provision')"><span class="channel-icon">💼</span><span class="channel-name">Travail & Provision</span></div>
+          <div class="channel-item" onclick="switchChannel(this,'🙌 Délivrance')"><span class="channel-icon">🙌</span><span class="channel-name">Délivrance</span></div>
+          <div class="channel-label" style="margin-top:0.4rem">Partager</div>
+          <div class="channel-item" onclick="openNewTemoignage()"><span class="channel-icon">✍️</span><span class="channel-name">Nouveau témoignage</span></div>
+        </div>
+        <div class="online-users">
+          <div class="online-label">En ligne — 4</div>
+          <div class="online-list">
+            <span class="online-user"><span class="online-dot"></span>Marie</span>
+            <span class="online-user"><span class="online-dot"></span>Jean-Paul</span>
+            <span class="online-user"><span class="online-dot"></span>Elo</span>
+            <span class="online-user"><span class="online-dot"></span>Sophie</span>
+          </div>
+        </div>
+      </div>
+      <div class="chat-main">
+        <div class="chat-header">
+          <span class="chat-header-icon">🌟</span>
+          <div><div class="chat-header-title" id="channel-title">Général</div><div class="chat-header-sub">Partagez comment Dieu a agi dans votre vie</div></div>
+          <div class="chat-header-actions"><button class="icon-btn">👥</button><button class="icon-btn">🔖</button></div>
+        </div>
+        <div class="chat-messages" id="chat-messages"></div>
+        <div class="chat-input-area">
+          <div class="chat-name-row">
+            <input type="text" placeholder="Votre nom" id="chat-user-name">
+            <select id="chat-verse-preset">
+              <option value="">Ajouter un verset (optionnel)</option>
+              <option value="Jean 3:16 — Car Dieu a tant aimé le monde...">Jean 3:16</option>
+              <option value="Romains 8:28 — Toutes choses concourent au bien...">Romains 8:28</option>
+              <option value="Philippiens 4:13 — Je puis tout par celui qui me fortifie">Phil 4:13</option>
+              <option value="Proverbes 4:23 — Garde ton cœur avec tout soin...">Proverbes 4:23</option>
+              <option value="Josué 24:15 — Pour moi et ma maison, nous servirons l'Éternel">Josué 24:15</option>
+            </select>
+          </div>
+          <div class="chat-input-box">
+            <textarea id="chat-input" placeholder="Partagez votre témoignage..." rows="1"
+              onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"
+              oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'"></textarea>
+            <button class="chat-send" onclick="sendMessage()">➤</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ════ PAGE BIBLIOTHÈQUE ════ -->
+<div class="page" id="page-bibliotheque">
+  <div class="pt">
+    <div class="section-header">
+      <p class="section-label">📚 Bibliothèque Chrétienne</p>
+      <h2>Livres & Livres Audio</h2>
+      <p class="section-sub">Des ressources pour nourrir ta foi au quotidien</p>
+    </div>
+
+    <!-- Filtres -->
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;justify-content:center;margin-bottom:2rem;">
+      <button class="biblio-filter active" onclick="filterBiblio('tous',this)">Tous</button>
+      <button class="biblio-filter" onclick="filterBiblio('livre',this)">📖 Livres</button>
+      <button class="biblio-filter" onclick="filterBiblio('audio',this)">🎧 Audio</button>
+      <button class="biblio-filter" onclick="filterBiblio('bible',this)">✝ Bible</button>
+    </div>
+
+    <!-- Grille des livres -->
+    <div id="biblio-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:1.5rem;"></div>
+  </div>
+</div>
+
+<!-- ════ ADMIN PANEL ════ -->
+<div id="admin-panel">
+  <div class="admin-panel-inner">
+    <div class="admin-header">
+      <div><h2>⚙️ Administration</h2><p>Méditations, Articles, Prières</p></div>
+      <button class="admin-close" onclick="closeAdminPanel()">✕</button>
+    </div>
+    <div class="admin-tabs">
+      <div class="admin-tab active" onclick="switchAdminTab('med')">🌅 Méditations</div>
+      <div class="admin-tab" onclick="switchAdminTab('articles')">📖 Articles</div>
+      <div class="admin-tab" onclick="switchAdminTab('prayers-mgmt')">🙏 Prières</div>
+      <div class="admin-tab" onclick="switchAdminTab('deploy')">🚀 Mise en ligne</div>
+    </div>
+    <div class="admin-content">
+
+      <!-- MÉDITATIONS TAB -->
+      <div class="admin-tab-pane active" id="tab-med">
+        <div class="med-editor-form">
+          <h4 id="med-form-title">🌅 Ajouter / Modifier une Méditation</h4>
+          <div class="editor-grid">
+            <div class="form-group"><label>Date (YYYY-MM-DD)</label><input id="med-date" type="date"></div>
+            <div class="form-group"><label>Thème</label><input id="med-theme" placeholder="Ex : La grâce, La foi…"></div>
+            <div class="form-group"><label>Référence biblique</label><input id="med-ref" placeholder="Ex : Jean 3:16"></div>
+            <div class="form-group"><label>Verset</label><input id="med-verse-text" placeholder="Texte du verset…"></div>
+            <div class="form-group full"><label>Titre de la méditation</label><input id="med-title" placeholder="Ex : La lumière qui guide nos pas"></div>
+            <div class="form-group full"><label>Réflexion / Commentaire</label><textarea id="med-reflection" rows="6" placeholder="Développez la méditation du jour, les points de réflexion, l'application pratique…"></textarea></div>
+          </div>
+          <div style="display:flex;gap:0.75rem;margin-top:0.4rem;">
+            <button class="btn-submit" style="flex:1" onclick="saveMeditation()">💾 Sauvegarder la Méditation</button>
+            <button onclick="clearMedForm()" style="padding:0.92rem 1.4rem;border:1.5px solid rgba(107,123,164,0.28);border-radius:11px;background:transparent;cursor:pointer;font-weight:600;color:var(--muted);">Annuler</button>
+          </div>
+        </div>
+        <h4 style="font-family:'Cormorant Garamond',serif;font-size:1.35rem;color:var(--deep);margin-bottom:0.9rem;">Méditations publiées</h4>
+        <div class="list-items" id="med-list"></div>
+      </div>
+
+      <!-- ARTICLES TAB -->
+      <div class="admin-tab-pane" id="tab-articles">
+        <div class="article-editor">
+          <h4 id="editor-form-title">✍️ Nouvel Article</h4>
+          <input type="hidden" id="edit-article-id">
+          <div class="editor-grid">
+            <div class="form-group"><label>Titre</label><input id="edit-title" placeholder="Titre accrocheur..."></div>
+            <div class="form-group"><label>Catégorie</label>
+              <select id="edit-cat"><option>Méditation</option><option>Encouragement</option><option>Étude Biblique</option><option>Témoignage</option><option>Foi</option><option>Prière</option></select>
+            </div>
+            <div class="form-group"><label>URL Image (Unsplash…)</label><input id="edit-img" placeholder="https://images.unsplash.com/..."></div>
+            <div class="form-group"><label>Extrait</label><input id="edit-excerpt" placeholder="Courte description..."></div>
+            <div class="form-group full">
+              <label>Contenu complet</label>
+              <div class="toolbar">
+                <button onclick="insertTag('[verset]','[/verset]')">✝ Verset</button>
+                <button onclick="insertBold()"><b>Gras</b></button>
+                <button onclick="insertQuote()">❝ Citation</button>
+              </div>
+              <textarea id="edit-content" rows="9" placeholder="Rédigez votre article ici…&#10;Utilisez [verset]Jean 3:16[/verset] pour les versets."></textarea>
+            </div>
+          </div>
+          <div style="display:flex;gap:0.75rem;margin-top:0.4rem;">
+            <button class="btn-submit" style="flex:1" onclick="saveArticle()">💾 Sauvegarder</button>
+            <button onclick="clearEditor()" style="padding:0.92rem 1.4rem;border:1.5px solid rgba(107,123,164,0.28);border-radius:11px;background:transparent;cursor:pointer;font-weight:600;color:var(--muted);">Annuler</button>
+          </div>
+        </div>
+        <h4 style="font-family:'Cormorant Garamond',serif;font-size:1.35rem;color:var(--deep);margin-bottom:0.9rem;">Articles publiés</h4>
+        <div class="list-items" id="article-list"></div>
+      </div>
+
+      <!-- PRIÈRES MGMT TAB -->
+      <div class="admin-tab-pane" id="tab-prayers-mgmt">
+        <h4 style="font-family:'Cormorant Garamond',serif;font-size:1.45rem;color:var(--deep);margin-bottom:0.9rem;">Gestion des Requêtes</h4>
+        <p class="sub">Supprimez les requêtes inappropriées si nécessaire.</p>
+        <div id="admin-prayers-list" style="display:flex;flex-direction:column;gap:0.72rem;max-height:380px;overflow-y:auto;"></div>
+      </div>
+
+      <!-- DEPLOY TAB -->
+      <div class="admin-tab-pane" id="tab-deploy">
+        <h4 style="font-family:'Cormorant Garamond',serif;font-size:1.45rem;color:var(--deep);margin-bottom:0.4rem;">🚀 Guide de Mise en Ligne</h4>
+        <p class="sub">Suivez ces étapes pour publier votre site et connecter Firebase.</p>
+        <div class="deploy-step"><div class="deploy-num">1</div><div><h5>Créer un projet Firebase</h5><p>Allez sur <code>console.firebase.google.com</code> → <b>Ajouter un projet</b> → nommez-le <code>lumiere-et-foi</code>.</p></div></div>
+        <div class="deploy-step"><div class="deploy-num">2</div><div><h5>Activer Firestore</h5><p>Menu gauche : <b>Firestore Database</b> → <b>Créer une base de données</b> → Mode Production.</p></div></div>
+        <div class="deploy-step"><div class="deploy-num">3</div><div><h5>Ajouter une application Web</h5><p>⚙️ Paramètres → <b>Ajouter une application</b> → icône <code>&lt;/&gt;</code> → copier les valeurs <code>firebaseConfig</code>.</p></div></div>
+        <div class="deploy-step"><div class="deploy-num">4</div><div><h5>Remplacer les clés dans le fichier HTML</h5><p>Ouvrez le fichier avec Notepad++ → cherchez <code>VOTRE_API_KEY</code> → remplacez chaque valeur par les vôtres.</p></div></div>
+        <div class="deploy-step"><div class="deploy-num">5</div><div><h5>Créer un compte Admin</h5><p>Firebase → <b>Authentication</b> → <b>Email/Mot de passe</b> → Activer → <b>Ajouter un utilisateur</b> avec votre email.</p></div></div>
+        <div class="deploy-step"><div class="deploy-num">6</div><div><h5>Publier sur Netlify Drop</h5><p>Allez sur <code>app.netlify.com/drop</code> → glissez-déposez votre fichier HTML → votre site est en ligne ! 🎉</p></div></div>
+        <div style="text-align:center;margin-top:1.3rem;">
+          <button class="btn-submit" style="max-width:280px" onclick="downloadSite()">⬇️ Télécharger le fichier HTML</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODALS -->
+<div class="modal-overlay" id="login-modal">
+  <div class="modal" style="max-width:360px;">
+    <button class="close-btn" onclick="closeModal('login-modal')">✕</button>
+    <h3>🔐 Connexion Admin</h3>
+    <p class="sub">Entrez votre mot de passe administrateur</p>
+    <div class="form-group"><label>Mot de passe</label><input type="password" id="login-pass" placeholder="••••••••" onkeydown="if(event.key==='Enter')doLogin()"></div>
+    <button class="btn-submit" onclick="doLogin()">Se connecter</button>
+</div>
+
+<div class="modal-overlay" id="article-read-modal">
+  <div class="modal" style="max-width:680px;">
+    <button class="close-btn" onclick="closeModal('article-read-modal')">✕</button>
+    <div id="article-read-content"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="temoignage-modal">
+  <div class="modal">
+    <button class="close-btn" onclick="closeModal('temoignage-modal')">✕</button>
+    <h3>✍️ Partager un Témoignage</h3>
+    <p class="sub">Racontez comment Dieu a agi dans votre vie</p>
+    <div class="form-group"><label>Titre</label><input type="text" id="modal-title" placeholder="Ex : Comment Dieu a guéri mon fils"></div>
+    <div class="form-group"><label>Canal</label><select id="modal-channel"><option>🌟 Général</option><option>🏥 Guérison</option><option>👨‍👩‍👧 Famille</option><option>💼 Travail & Provision</option><option>🙌 Délivrance</option></select></div>
+    <div class="form-group"><label>Votre témoignage</label><textarea rows="5" id="modal-body" placeholder="Partagez en détail..."></textarea></div>
+    <button class="btn-submit" onclick="submitTemoignage()">✨ Partager mon Témoignage</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ════ STATE ════
+window._isAdmin = false;
+
+window._meditations = [
+  {id:'m0', date:'2026-06-09', title:'La Force qui me Soutient', theme:'Force & Persévérance', ref:'Philippiens 4:13', verse:'Je puis tout par celui qui me fortifie.', reflection:'Aujourd\'hui, lorsque je pense aux épreuves que j\'ai traversées, je me demande : où as-tu trouvé cette force ?\n\nIl y a une force divine qui nous soutient quand on y croit et qu\'on la demande. Ce n\'est pas notre propre courage, ni notre volonté seule — c\'est la force de Son Esprit qui agit en nous.\n\nLa persévérance et surtout la foi sont les piliers qui nous maintiennent debout. Car la Parole nous promet :\n\n« Mille tomberont à ton côté et dix mille à ta droite, mais toi tu ne seras pas atteint. » — Psaume 91:7\n\nSi tu traverses une épreuve en ce moment, sache que tu n\'es pas seul(e). Dieu est ton bouclier. Demande-Lui Sa force — Il est fidèle à la donner à ceux qui s\'appuient sur Lui.'},
+  {id:'m1', date:'2025-06-05', title:'La lumière qui guide nos pas', theme:'Guidance Divine', ref:'Psaume 119:105', verse:'Ta parole est une lampe à mes pieds, et une lumière sur mon sentier.', reflection:'Chaque matin, avant de nous lancer dans notre journée, Dieu nous invite à consulter Sa Parole. Elle n\'est pas seulement une source d\'information, mais une lumière vivante qui éclaire chaque décision, chaque carrefour de notre vie.\n\nDans les moments d\'incertitude, rappelons-nous que Dieu ne nous demande pas de voir tout le chemin — seulement le prochain pas. Sa Parole suffit pour cela.\n\nApplication : Prenez 5 minutes ce matin pour lire un Psaume. Demandez à Dieu : « Seigneur, quelle lumière veux-Tu apporter dans ma journée aujourd\'hui ? »'},
+  {id:'m2', date:'2025-06-04', title:'Garder son cœur avec soin', theme:'Vie Intérieure', ref:'Proverbes 4:23', verse:'Garde ton cœur avec tout soin, car de lui viennent les sources de la vie.', reflection:'Le cœur est le centre de notre être selon la Parole de Dieu. Tout ce que nous sommes — nos décisions, nos relations, notre caractère — jaillit de ce centre invisible.\n\nGarder son cœur ne signifie pas se fermer au monde, mais veiller soigneusement à ce que nous laissons y entrer : les paroles que nous écoutons, les images que nous contemplons, les pensées auxquelles nous donnons accès.\n\nApplication : Qu\'est-ce qui occupe votre cœur en ce moment ? Déposez-le devant Dieu dans la prière.'},
+  {id:'m3', date:'2025-06-03', title:'Choisir chaque jour', theme:'Décision de Foi', ref:'Josué 24:15', verse:'Pour moi et ma maison, nous servirons l\'Éternel.', reflection:'Josué ne parle pas d\'une décision prise une fois pour toutes, mais d\'un choix renouvelé chaque matin. Servir l\'Éternel n\'est pas une habitude passive — c\'est une décision active, intentionnelle, courageuse.\n\nDans un monde qui nous propose mille autres maîtres — le confort, la réussite, l\'opinion des autres — cette déclaration est un acte prophétique.\n\nApplication : Prononcez cette déclaration à voix haute ce matin pour vous et votre famille.'},
+];
+
+window._prayers = [
+  {id:'p1',name:'Rachel M.',initial:'R',cat:'🏥 Santé',text:'Je demande à la communauté de prier pour la guérison de mon père. Les médecins n\'ont plus beaucoup d\'espoir, mais nous croyons au Dieu de l\'impossible.',date:'Il y a 2h',amen:12,hearts:28},
+  {id:'p2',name:'Anonyme',initial:'?',cat:'💼 Travail',text:'Prière pour un emploi stable. Cela fait 6 mois que je cherche. Je sais que Dieu a un plan pour moi — aidez-moi à rester confiant.',date:'Il y a 4h',amen:8,hearts:19},
+  {id:'p3',name:'Jean-Baptiste',initial:'J',cat:'👨‍👩‍👧 Famille',text:'Intercession pour mon fils qui s\'est éloigné de la foi. Que Dieu touche son cœur et qu\'il revienne à la maison de son Père.',date:'Hier',amen:22,hearts:41},
+];
+
+window._testimonies = [
+  {id:'t1',name:'Sophie',initial:'S',own:false,time:'10:23',text:'Gloire à Dieu ! Après 3 ans d\'infertilité, j\'ai accouché d\'un petit garçon en bonne santé la semaine dernière. Je voulais partager cette joie avec toute la communauté !',verse:'Psaume 113:9 — Il donne une famille à celle qui était stérile…',reactions:[{emoji:'🙌',count:24,active:false},{emoji:'❤️',count:31,active:false},{emoji:'🙏',count:18,active:false}]},
+  {id:'t2',name:'Jean-Paul',initial:'J',own:false,time:'10:47',text:'Mon témoignage : diagnostiqué d\'un cancer il y a 8 mois. Après prières et traitement, les médecins disent rémission complète. À Dieu seul soit la gloire !',verse:'Matthieu 19:26 — Pour Dieu, toutes choses sont possibles.',reactions:[{emoji:'🙌',count:45,active:false},{emoji:'🙏',count:38,active:false}]},
+  {id:'t3',name:'Marie',initial:'M',own:false,time:'11:05',text:'Je témoigne d\'une réconciliation dans ma famille après 5 ans de silence. La prière a tout changé.',verse:'',reactions:[{emoji:'❤️',count:19,active:false}]},
+];
+
+window._articles = [
+  {id:'a1',title:'La foi comme une montagne',cat:'Méditation',img:'https://images.unsplash.com/photo-1500534314209-a25ddb2bd429?w=700&q=80',excerpt:'Même petite comme un grain de moutarde, une foi sincère peut déplacer ce qui semble impossible…',content:'Jésus leur dit : « À cause de votre peu de foi. Car je vous le dis en vérité, si vous avez de la foi comme un grain de moutarde, vous direz à cette montagne : Déplace-toi d\'ici là, et elle se déplacera ; rien ne vous sera impossible. » — Matthieu 17:20\n\nLa foi n\'est pas une question de quantité, mais de qualité.\n\n[verset]Hébreux 11:1 — Or la foi, c\'est la substance des choses qu\'on espère, la preuve de celles qu\'on ne voit pas.[/verset]\n\nDans les moments de doute, rappelons-nous que même les disciples ont eu peur sur le lac. Et c\'est précisément dans ces moments que Jésus tend la main.',date:'12 Juin 2025'},
+  {id:'a2',title:'Quand Dieu fait silence',cat:'Encouragement',img:'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=700&q=80',excerpt:'Dans les nuits d\'attente, Dieu travaille en silence. Apprenons à faire confiance même dans l\'obscurité…',content:'Il y a des saisons dans la vie chrétienne où le ciel semble muet. Nous prions, nous adorons — et pourtant le silence persiste.\n\nMais ce silence n\'est pas un abandon. C\'est un approfondissement.\n\n[verset]Psaume 46:10 — Arrêtez, et sachez que je suis Dieu.[/verset]\n\nDans le silence, Dieu nous invite à une confiance plus profonde.',date:'5 Juin 2025'},
+  {id:'a4',title:'Le Trésor du Cœur',cat:'Méditation',img:'https://images.unsplash.com/photo-1530026405186-ed1f139313f8?w=700&q=80',excerpt:'Garde ton cœur plus que toute autre chose, car de lui viennent les sources de la vie. — Proverbes 4:23',content:'[verset]Proverbes 4:23 — Garde ton cœur plus que toute autre chose, car de lui viennent les sources de la vie.[/verset]\n\n🫀 Le cœur bat en deux temps : la systole (contraction — il envoie le sang) et la diastole (repos — il se remplit à nouveau). Sans ces deux mouvements alternés, la vie s\'arrête. De même, notre vie spirituelle a besoin de deux temps : donner (servir, aimer, prier pour les autres) et recevoir (se nourrir de la Parole, se reposer en Dieu). Garder son cœur, c\'est veiller à cet équilibre vital.\n\nCertaines versions de la Bible disent que le cœur contient un trésor. C\'est quoi ce trésor que nous portons chaque jour ? La joie, la paix, la peur, ou d\'autres sentiments ?\n\nChaque matin, nous nous levons avec quelque chose dans le cœur. Parfois c\'est une paix inexplicable que seul Dieu peut donner. Parfois c\'est une anxiété, un poids, une blessure ancienne. Tout cela, c\'est le contenu de notre trésor intérieur.\n\nMais voici ce qui est précieux : ce que nous avons dans notre cœur, Dieu dans le secret le voit. Rien n\'est caché à Ses yeux. Il connaît nos joies les plus profondes et nos peurs les plus secrètes.\n\nEt si nous nous confions à Lui — si nous Lui ouvrons ce trésor tel qu\'il est — Il nous donnera ce que nous recherchons vraiment. Non pas forcément ce que nous demandons, mais ce dont notre âme a besoin.\n\n[verset]Matthieu 6:21 — Car là où est ton trésor, là aussi sera ton cœur.[/verset]\n\nQuel trésor portes-tu en ce moment ? Dépose-le entre les mains de Dieu.',date:'6 Juin 2025'},
+  {id:'a3',title:'Garder son cœur — Proverbes 4:23',cat:'Prière',img:'https://images.unsplash.com/photo-1431440869543-efaf3388c585?w=700&q=80',excerpt:'Surveille ton cœur avec tout soin, car de lui viennent les sources de la vie.',content:'[verset]Proverbes 4:23 — Garde ton cœur avec tout soin, car de lui viennent les sources de la vie.[/verset]\n\nComment garder son cœur ?\n\n1. Par la Parole — nourrir son esprit de la vérité de Dieu\n2. Par la prière — maintenir une communion vivante avec Lui\n3. Par la vigilance — être attentif à ce que nous consommons, voyons, pensons\n\nC\'est une invitation quotidienne à la sainteté, non par effort humain, mais par grâce divine.',date:'8 Mai 2025'},
+];
+
+
+// ════ BIBLIOTHÈQUE ════
+window._livres = [
+  {
+    id:'l1', type:'livre', titre:"L'Esprit de la Discipline",
+    auteur:'Richard Foster', emoji:'📖',
+    img:'https://images.unsplash.com/photo-1481627834876-b7833e8f5570?w=400&q=80',
+    desc:"Un classique sur les disciplines spirituelles : prière, jeûne, méditation, solitude. Un guide essentiel pour grandir dans la foi.",
+    lien:'https://www.amazon.fr/s?k=esprit+discipline+richard+foster'
+  },
+  {
+    id:'l2', type:'audio', titre:"La Puissance du Saint-Esprit",
+    auteur:'Charles Spurgeon', emoji:'🎧',
+    img:'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=400&q=80',
+    desc:"Sermons audio de Spurgeon sur la puissance du Saint-Esprit dans la vie du croyant. Disponible gratuitement en ligne.",
+    lien:'https://www.youtube.com/results?search_query=spurgeon+saint+esprit+audio'
+  },
+  {
+    id:'l3', type:'bible', titre:'Bible Audio — Louis Segond',
+    auteur:'Plusieurs voix', emoji:'✝',
+    img:'https://images.unsplash.com/photo-1504052434569-70ad5836ab65?w=400&q=80',
+    desc:"La Bible complète en audio, version Louis Segond, à écouter gratuitement. Parfait pour les moments de dévotion quotidienne.",
+    lien:'https://www.bible.com/fr/audio-bible'
+  },
+  {
+    id:'l4', type:'livre', titre:'Mere Christianity',
+    auteur:'C.S. Lewis', emoji:'📖',
+    img:'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=400&q=80',
+    desc:"Une défense brillante et accessible de la foi chrétienne. C.S. Lewis répond aux questions fondamentales avec clarté et profondeur.",
+    lien:'https://www.amazon.fr/s?k=simple+christianite+CS+Lewis'
+  },
+  {
+    id:'l5', type:'audio', titre:"Présence de Dieu — Frère Laurent",
+    auteur:'Frère Laurent de la Résurrection', emoji:'🎧',
+    img:'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&q=80',
+    desc:"La pratique de la présence de Dieu — un petit livre audio profond sur la communion permanente avec Dieu dans les tâches du quotidien.",
+    lien:'https://www.youtube.com/results?search_query=pratique+présence+dieu+frère+laurent+audio'
+  },
+  {
+    id:'l6', type:'livre', titre:"Femme forte, qui la trouvera ?",
+    auteur:'Anne-Marie Moreau', emoji:'📖',
+    img:'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=400&q=80',
+    desc:"Un livre sur la femme de foi, sa force intérieure, son identité en Christ et sa place dans la famille et la société.",
+    lien:'https://www.amazon.fr/s?k=femme+forte+chretien'
+  },
+];
+
+function renderBiblioGrid(filtre='tous'){
+  const grid = document.getElementById('biblio-grid');
+  if(!grid) return;
+  const livres = filtre==='tous' ? window._livres : window._livres.filter(l=>l.type===filtre);
+  grid.innerHTML = livres.map(l => `
+    <div class="biblio-card">
+      <img class="biblio-cover" src="${l.img}" alt="${l.titre}" onerror="this.style.display='none'">
+      <div class="biblio-body">
+        <span class="biblio-type ${l.type}">${l.emoji} ${l.type==='livre'?'Livre':l.type==='audio'?'Audio':'Bible'}</span>
+        <div class="biblio-title">${l.titre}</div>
+        <div class="biblio-author">✍ ${l.auteur}</div>
+        <div class="biblio-desc">${l.desc}</div>
+        <a class="biblio-link" href="${l.lien}" target="_blank">🔗 Accéder →</a>
+      </div>
+    </div>
+  `).join('');
+}
+
+function filterBiblio(filtre, btn){
+  document.querySelectorAll('.biblio-filter').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  renderBiblioGrid(filtre);
+}
+
+// ════ ROUTING ════
+function showPage(id){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.getElementById('page-'+id).classList.add('active');
+  if(id==='bibliotheque') renderBiblioGrid();
+  document.querySelectorAll('.nav-links a').forEach(a=>a.classList.remove('active'));
+  const el=document.getElementById('nav-'+id); if(el) el.classList.add('active');
+  window.scrollTo(0,0);
+  if(id==='meditation') renderMeditation();
+}
+
+// ════ TOAST ════
+function showToast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3400);}
+
+// ════ MODAL ════
+function closeModal(id){document.getElementById(id).classList.remove('open');}
+document.querySelectorAll('.modal-overlay').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('open');}));
+
+// ════ ADMIN ════
+function openLoginModal(){if(window._isAdmin){doLogout();return;}document.getElementById('login-modal').classList.add('open');}
+async function doLogin(){
+  const p=document.getElementById("login-pass").value;
+  if(p==="eloclem26**"){
+    window._isAdmin=true;
+    document.getElementById("admin-bar").style.display="flex";
+    document.getElementById("login-btn").textContent="🔓 Déconnexion";
+    loadAdminPanel(); renderMeditation();
+    closeModal("login-modal");
+    showToast("✅ Bienvenue, administratrice !");
+  } else {
+    showToast("❌ Mot de passe incorrect");
+  }
+}
+async function doLogout(){await window._fb.logout();showToast('Déconnecté');renderMeditation();renderBlogCards();renderPrayers();}
+function loadAdminPanel(){document.getElementById('blog-add-bar').style.display='block';document.getElementById('med-edit-btn').style.display='inline-block';}
+function openAdminPanel(){document.getElementById('admin-panel').style.display='block';renderMedList();renderArticleList();renderAdminPrayers();}
+function closeAdminPanel(){document.getElementById('admin-panel').style.display='none';}
+function switchAdminTab(tab){
+  const tabs=['med','articles','prayers-mgmt','deploy'];
+  document.querySelectorAll('.admin-tab').forEach((t,i)=>t.classList.toggle('active',tabs[i]===tab));
+  document.querySelectorAll('.admin-tab-pane').forEach(p=>p.classList.remove('active'));
+  document.getElementById('tab-'+tab).classList.add('active');
+  if(tab==='med') renderMedList();
+  if(tab==='articles') renderArticleList();
+  if(tab==='prayers-mgmt') renderAdminPrayers();
+}
+
+// ════ MÉDITATIONS ════
+function todayDateStr(){return new Date().toISOString().slice(0,10);}
+
+function renderMeditation(){
+  const today = todayDateStr();
+  // Try to find today's meditation, fallback to most recent
+  let med = window._meditations.find(m=>m.date===today) || window._meditations[0];
+  if(!med){
+    document.getElementById('med-today-title').textContent='Aucune méditation pour aujourd\'hui';
+    document.getElementById('med-today-verse').textContent='Connectez-vous en tant qu\'admin pour ajouter la méditation du jour.';
+    return;
+  }
+  const d=new Date(med.date+'T12:00:00');
+  const opts={weekday:'long',day:'numeric',month:'long',year:'numeric'};
+  document.getElementById('med-today-title').textContent=med.title||'Méditation du jour';
+  document.getElementById('med-today-date').textContent=d.toLocaleDateString('fr-FR',opts);
+  document.getElementById('med-today-theme').textContent=med.theme||'';
+  document.getElementById('med-today-ref').textContent=med.ref||'';
+  document.getElementById('med-today-verse').textContent=med.verse||'';
+  document.getElementById('med-today-reflection').textContent=med.reflection||'';
+  if(window._isAdmin) document.getElementById('med-edit-btn').style.display='inline-block';
+
+  // Archive (all except today)
+  const archive=window._meditations.filter(m=>m.id!==med.id).slice(0,10);
+  const arc=document.getElementById('med-archive');
+  arc.innerHTML=archive.map(m=>`
+    <div class="med-arc-item" onclick="showArchiveMed('${m.id}')">
+      <div class="med-arc-date">${new Date(m.date+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long'})}</div>
+      <div class="med-arc-ref">${m.ref}</div>
+      <div class="med-arc-theme">${m.theme} · ${m.title}</div>
+    </div>
+  `).join('') || '<p style="color:rgba(255,255,255,0.35);font-size:0.85rem;">Les méditations précédentes apparaîtront ici.</p>';
+}
+
+function showArchiveMed(id){
+  const med=window._meditations.find(m=>m.id===id); if(!med) return;
+  const d=new Date(med.date+'T12:00:00');
+  document.getElementById('med-today-title').textContent=med.title;
+  document.getElementById('med-today-date').textContent=d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  document.getElementById('med-today-theme').textContent=med.theme||'';
+  document.getElementById('med-today-ref').textContent=med.ref||'';
+  document.getElementById('med-today-verse').textContent=med.verse||'';
+  document.getElementById('med-today-reflection').textContent=med.reflection||'';
+  document.querySelectorAll('.med-arc-item').forEach(el=>el.classList.remove('active'));
+  event.currentTarget.classList.add('active');
+}
+
+function openMedEditor(){
+  openAdminPanel();
+  const today=todayDateStr();
+  const med=window._meditations.find(m=>m.date===today);
+  if(med){
+    document.getElementById('med-date').value=med.date;
+    document.getElementById('med-theme').value=med.theme||'';
+    document.getElementById('med-ref').value=med.ref||'';
+    document.getElementById('med-verse-text').value=med.verse||'';
+    document.getElementById('med-title').value=med.title||'';
+    document.getElementById('med-reflection').value=med.reflection||'';
+    document.getElementById('med-form-title').textContent='✏️ Modifier la Méditation du Jour';
+  } else {
+    clearMedForm();
+    document.getElementById('med-date').value=today;
+  }
+}
+
+async function saveMeditation(){
+  const date=document.getElementById('med-date').value;
+  if(!date){showToast('⚠️ Sélectionnez une date'); return;}
+  const ref=document.getElementById('med-ref').value.trim();
+  if(!ref){showToast('⚠️ Entrez une référence biblique'); return;}
+  const data={
+    date,
+    theme:document.getElementById('med-theme').value.trim(),
+    ref,
+    verse:document.getElementById('med-verse-text').value.trim(),
+    title:document.getElementById('med-title').value.trim(),
+    reflection:document.getElementById('med-reflection').value.trim(),
+  };
+  await window._fb.saveMeditation(data);
+  renderMeditation(); renderMedList();
+  showToast('✅ Méditation sauvegardée !');
+}
+
+async function deleteMeditation(id){
+  if(!confirm('Supprimer cette méditation ?')) return;
+  const med=window._meditations.find(m=>m.id===id);
+  await window._fb.deleteMeditation(id, med?.date);
+  renderMeditation(); renderMedList();
+  showToast('🗑️ Méditation supprimée');
+}
+
+function clearMedForm(){
+  ['med-date','med-theme','med-ref','med-verse-text','med-title','med-reflection'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('med-form-title').textContent='🌅 Ajouter / Modifier une Méditation';
+}
+
+function renderMedList(){
+  const list=document.getElementById('med-list');
+  list.innerHTML=window._meditations.map(m=>`
+    <div class="list-item">
+      <div><div class="li-title">${m.title||m.ref}</div><div class="li-sub">${m.date} · ${m.theme}</div></div>
+      <div class="li-actions">
+        <button class="li-edit" onclick="editMed('${m.id}')">✏️</button>
+        <button class="li-del"  onclick="deleteMeditation('${m.id}')">🗑️</button>
+      </div>
+    </div>
+  `).join('') || '<p style="color:var(--muted);font-size:0.85rem;">Aucune méditation pour l\'instant.</p>';
+}
+
+function editMed(id){
+  const med=window._meditations.find(m=>m.id===id); if(!med) return;
+  document.getElementById('med-date').value=med.date;
+  document.getElementById('med-theme').value=med.theme||'';
+  document.getElementById('med-ref').value=med.ref||'';
+  document.getElementById('med-verse-text').value=med.verse||'';
+  document.getElementById('med-title').value=med.title||'';
+  document.getElementById('med-reflection').value=med.reflection||'';
+  document.getElementById('med-form-title').textContent='✏️ Modifier la Méditation';
+  document.getElementById('tab-med').scrollIntoView({behavior:'smooth'});
+}
+
+// ════ BLOG ════
+function renderBlogCards(){
+  const grid=document.getElementById('blog-grid');
+  grid.innerHTML=window._articles.map(a=>`
+    <div class="blog-card" onclick="readArticle('${a.id}')">
+      <div class="blog-card-img">
+        <img src="${a.img||'https://images.unsplash.com/photo-1470770903676-69b98201ea1c?w=700&q=80'}" alt="${a.title}" onerror="this.src='https://images.unsplash.com/photo-1470770903676-69b98201ea1c?w=700&q=80'">
+        <span class="blog-card-cat">${a.cat}</span>
+        ${window._isAdmin?`<div class="card-admin-btns"><button class="edit-btn" onclick="event.stopPropagation();editArticle('${a.id}')">✏️</button><button class="del-btn" onclick="event.stopPropagation();deleteArticle('${a.id}')">🗑️</button></div>`:''}
+      </div>
+      <div class="blog-card-body">
+        <p class="blog-meta">${a.date||'Récent'}</p>
+        <h3>${a.title}</h3><p>${a.excerpt}</p>
+        <button class="blog-read" onclick="event.stopPropagation();readArticle('${a.id}')" style="display:block;width:100%;margin-top:0.8rem;padding:0.7rem;background:none;border:1.5px solid var(--gold);color:var(--gold);border-radius:99px;font-size:0.8rem;font-weight:700;letter-spacing:0.06em;cursor:pointer;">LIRE LA SUITE →</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function readArticle(id){
+  const a=window._articles.find(x=>x.id===id); if(!a) return;
+  const html=(a.content||'').replace(/\[verset\](.*?)\[\/verset\]/gs,'<blockquote>✝ $1</blockquote>').replace(/\n\n/g,'</p><p>').replace(/\n/g,'<br>');
+  document.getElementById('article-read-content').innerHTML=`
+    <p class="section-label">${a.cat}</p>
+    <h3 style="margin-bottom:0.45rem">${a.title}</h3>
+    <p style="font-size:0.75rem;color:var(--muted);margin-bottom:1.4rem">${a.date||''}</p>
+    ${a.img?`<img src="${a.img}" style="width:100%;border-radius:11px;margin-bottom:1.4rem;max-height:260px;object-fit:cover" onerror="this.style.display='none'">`:''}
+    <div class="article-content"><p>${html}</p></div>`;
+  document.getElementById('article-read-modal').classList.add('open');
+}
+
+function openArticleEditor(){openAdminPanel();clearEditor();switchAdminTab('articles');}
+function editArticle(id){
+  const a=window._articles.find(x=>x.id===id); if(!a) return;
+  openAdminPanel(); switchAdminTab('articles');
+  document.getElementById('editor-form-title').textContent='✏️ Modifier l\'Article';
+  document.getElementById('edit-article-id').value=a.id;
+  document.getElementById('edit-title').value=a.title||'';
+  document.getElementById('edit-cat').value=a.cat||'Méditation';
+  document.getElementById('edit-img').value=a.img||'';
+  document.getElementById('edit-excerpt').value=a.excerpt||'';
+  document.getElementById('edit-content').value=a.content||'';
+}
+async function saveArticle(){
+  const id=document.getElementById('edit-article-id').value;
+  const title=document.getElementById('edit-title').value.trim();
+  if(!title){showToast('⚠️ Entrez un titre'); return;}
+  const data={id:id||null,title,cat:document.getElementById('edit-cat').value,img:document.getElementById('edit-img').value.trim(),excerpt:document.getElementById('edit-excerpt').value.trim(),content:document.getElementById('edit-content').value,date:new Date().toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'})};
+  await window._fb.saveArticle(data);
+  showToast('✅ Article sauvegardé !');
+}
+async function deleteArticle(id){if(!confirm('Supprimer cet article ?')) return;await window._fb.deleteArticle(id);showToast('🗑️ Article supprimé');}
+function clearEditor(){['edit-article-id','edit-title','edit-img','edit-excerpt','edit-content'].forEach(id=>document.getElementById(id).value='');document.getElementById('edit-cat').value='Méditation';document.getElementById('editor-form-title').textContent='✍️ Nouvel Article';}
+function renderArticleList(){
+  const list=document.getElementById('article-list');
+  list.innerHTML=window._articles.map(a=>`
+    <div class="list-item">
+      <div><div class="li-title">${a.title}</div><div class="li-sub">${a.cat} · ${a.date||''}</div></div>
+      <div class="li-actions"><button class="li-edit" onclick="editArticle('${a.id}')">✏️</button><button class="li-del" onclick="deleteArticle('${a.id}')">🗑️</button></div>
+    </div>
+  `).join('')||'<p style="color:var(--muted);font-size:0.85rem">Aucun article.</p>';
+}
+function insertTag(o,c){const ta=document.getElementById('edit-content');const s=ta.selectionStart,e=ta.selectionEnd;ta.value=ta.value.substring(0,s)+o+ta.value.substring(s,e)+c+ta.value.substring(e);ta.focus();}
+function insertBold(){insertTag('**','**');}
+function insertQuote(){insertTag('> ','');}
+
+// ════ PRIÈRES ════
+function renderPrayers(){
+  const wall=document.getElementById('prayer-wall');
+  wall.innerHTML=window._prayers.map(p=>`
+    <div class="prayer-item">
+      <div class="prayer-item-top">
+        <div class="prayer-avatar">${p.initial||'✝'}</div>
+        <div><div class="prayer-name">${p.name}</div><div class="prayer-date">${p.date||'Récent'}</div></div>
+        <span class="prayer-cat-badge">${p.cat}</span>
+      </div>
+      <p class="prayer-text">${p.text}</p>
+      <div class="prayer-actions">
+        <button class="pray-btn" onclick="reactP('${p.id}','amen',this)">🙏 Amen <strong>${p.amen||0}</strong></button>
+        <button class="pray-btn" onclick="reactP('${p.id}','hearts',this)">❤️ <strong>${p.hearts||0}</strong></button>
+        ${window._isAdmin?`<span class="prayer-del-btn" onclick="adminDelP('${p.id}')">🗑️ Supprimer</span>`:''}
+      </div>
+    </div>
+  `).join('')||'<p style="color:var(--muted);font-size:0.9rem;text-align:center;padding:2rem">Soyez le premier à partager une requête 🙏</p>';
+}
+async function reactP(id,field,btn){btn.classList.toggle('active');await window._fb.reactPrayer(id,field);}
+async function submitPrayer(){
+  const name=document.getElementById('prayer-name-input').value.trim();
+  const cat=document.getElementById('prayer-cat').value;
+  const text=document.getElementById('prayer-text-input').value.trim();
+  const anon=document.getElementById('prayer-anon').checked;
+  if(!text){showToast('⚠️ Veuillez entrer votre requête.'); return;}
+  await window._fb.addPrayer({name:anon?'Anonyme':(name||'Frère/Sœur'),initial:anon?'?':(name?name[0].toUpperCase():'✝'),cat,text,date:'À l\'instant',amen:0,hearts:0});
+  document.getElementById('prayer-name-input').value='';document.getElementById('prayer-text-input').value='';
+  showToast('🙏 Votre requête a été publiée. La communauté prie avec vous !');
+}
+function renderAdminPrayers(){
+  const list=document.getElementById('admin-prayers-list');
+  list.innerHTML=window._prayers.map(p=>`
+    <div style="background:var(--cream);border-radius:11px;padding:0.9rem 1.1rem;display:flex;align-items:flex-start;gap:0.9rem;">
+      <div style="flex:1"><b style="font-size:0.86rem">${p.name}</b> <span style="font-size:0.7rem;color:var(--muted);margin-left:0.45rem">${p.cat}</span><br><span style="font-size:0.83rem;color:var(--text)">${p.text.substring(0,120)}${p.text.length>120?'…':''}</span></div>
+      <button onclick="adminDelP('${p.id}')" style="background:rgba(229,62,62,0.11);color:var(--danger);border:none;border-radius:7px;padding:0.28rem 0.65rem;cursor:pointer;font-size:0.72rem;white-space:nowrap">🗑️</button>
+    </div>
+  `).join('')||'<p style="color:var(--muted);font-size:0.85rem">Aucune requête.</p>';
+}
+async function adminDelP(id){if(!confirm('Supprimer cette requête ?')) return;await window._fb.deletePrayer(id);renderAdminPrayers();showToast('🗑️ Supprimé');}
+
+// ════ TÉMOIGNAGES ════
+function renderMessages(){
+  const box=document.getElementById('chat-messages');
+  box.innerHTML='<div class="date-divider">Aujourd\'hui</div>'+
+    window._testimonies.map((m,i)=>`
+    <div class="msg${m.own?' own':''}">
+      <div class="msg-avatar">${m.initial}</div>
+      <div class="msg-bubble">
+        <div class="msg-meta"><span class="msg-name">${m.name}</span> · ${m.time}</div>
+        <div class="msg-content">${m.text}${m.verse?`<div class="msg-verse">✝ ${m.verse}</div>`:''}</div>
+        <div class="msg-reactions">
+          ${(m.reactions||[]).map((r,ri)=>`<span class="reaction${r.active?' active':''}" onclick="reactMsg(${i},${ri})">${r.emoji} ${r.count}</span>`).join('')}
+          <span class="reaction" onclick="addReaction(${i})">+ 😊</span>
+        </div>
+        ${window._isAdmin?`<div class="msg-del" onclick="adminDelT('${m.id}')">🗑️ Supprimer</div>`:''}
+      </div>
+    </div>`).join('');
+  box.scrollTop=box.scrollHeight;
+}
+function reactMsg(mi,ri){const r=window._testimonies[mi].reactions[ri];r.active=!r.active;r.count+=r.active?1:-1;renderMessages();}
+function addReaction(mi){const emojis=['🔥','✝️','🕊️','💫','👏'];window._testimonies[mi].reactions.push({emoji:emojis[Math.floor(Math.random()*emojis.length)],count:1,active:true});renderMessages();}
+async function sendMessage(){
+  const input=document.getElementById('chat-input');const name=document.getElementById('chat-user-name').value.trim()||'Vous';const verse=document.getElementById('chat-verse-preset').value;const text=input.value.trim();if(!text)return;
+  const now=new Date();const time=now.getHours()+':'+(now.getMinutes()+'').padStart(2,'0');
+  await window._fb.addTestimony({name,initial:name[0].toUpperCase(),own:true,time,text,verse,reactions:[{emoji:'❤️',count:0,active:false}]});
+  input.value='';input.style.height='auto';document.getElementById('chat-verse-preset').value='';
+}
+async function adminDelT(id){if(!confirm('Supprimer ?')) return;await window._fb.deleteTestimony(id);showToast('🗑️ Témoignage supprimé');}
+async function submitTemoignage(){
+  const title=document.getElementById('modal-title').value.trim();const body=document.getElementById('modal-body').value.trim();if(!body){showToast('⚠️ Entrez votre témoignage.');return;}
+  const now=new Date();const time=now.getHours()+':'+(now.getMinutes()+'').padStart(2,'0');
+  await window._fb.addTestimony({name:'Vous',initial:'V',own:true,time,text:title?`${title}\n${body}`:body,verse:'',reactions:[{emoji:'❤️',count:0,active:false}]});
+  closeModal('temoignage-modal');document.getElementById('modal-title').value='';document.getElementById('modal-body').value='';
+  showToast('✨ Votre témoignage a été partagé. À Dieu soit la gloire !');
+}
+function switchChannel(el,title){document.querySelectorAll('.channel-item').forEach(c=>c.classList.remove('active'));el.classList.add('active');document.getElementById('channel-title').textContent=title.replace(/^.\s/,'');}
+function openNewTemoignage(){document.getElementById('temoignage-modal').classList.add('open');}
+
+// ════ DOWNLOAD ════
+function downloadSite(){const html=document.documentElement.outerHTML;const blob=new Blob([html],{type:'text/html'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='lumiere-et-foi.html';a.click();showToast('⬇️ Fichier téléchargé !');}
+
+// ════ NAV / ADMIN BAR ADJUST ════
+const adminBar=document.getElementById('admin-bar');
+const mainNav=document.getElementById('main-nav');
+new MutationObserver(()=>{
+  const v=adminBar.style.display==='flex';
+  mainNav.className=v?'with-ab':'no-ab';
+  document.querySelectorAll('.pt').forEach(el=>el.classList.toggle('pt-ab',v));
+}).observe(adminBar,{attributes:true,attributeFilter:['style']});
+
+// ════ INIT ════
+renderBlogCards();
+renderPrayers();
+renderMessages();
+renderMeditation();
+</script>
+</body>
+</html>
